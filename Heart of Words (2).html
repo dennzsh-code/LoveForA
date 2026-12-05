@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Heart of Words</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@700;800&display=swap">
+<style>
+:root{--bg:#000;--red:#ff3333;color-scheme:dark}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#stage{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0px);bottom:env(safe-area-inset-bottom,0px)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" role="img" aria-label="A heart made of ‘I love you’ in many languages"></canvas></div>
+<script>
+(()=>{
+const PH=["I love you","Te quiero","Te amo","Je t’aime","Ich liebe dich","Ti amo","Eu te amo","Ik hou van jou","Jag älskar dig","Jeg elsker deg","Rakastan sinua","Kocham cię","Miluji tě","Я тебя люблю","Я тебе кохаю","Σ’ αγαπώ","Seni seviyorum","أنا أحبك","אני אוהב אותך","دوستت دارم","मैं तुमसे प्यार करता हूँ","আমি তোমাকে ভালোবাসি","நான் உன்னை காதலிக்கிறேன்","ฉันรักเธอ","Anh yêu em","Aku cinta kamu","Saya cinta padamu","Mahal kita","我爱你","愛してる","사랑해","Mimi nakupenda","Ngiyakuthanda wena","Ek is lief vir jou","Szeretlek téged","Te iubesc","Aloha au iā ʻoe","Tá grá agam duit","Rwy’n dy garu di","Ég elska þig","მე შენ მიყვარხარ","Ես քեզ սիրում եմ","Aku tresno marang kowe","Volim te","Обичам те","Aš tave myliu","Es tevi mīlu","Ma armastan sind","Ľúbim ťa","Ljubim te","Ik hou van je"];
+const FAM='"Open Sans","Segoe UI","Noto Sans","Noto Sans CJK SC","Noto Sans Arabic","Noto Sans Hebrew","Noto Sans Devanagari","Noto Sans Bengali","Noto Sans Tamil","Noto Sans Thai","Noto Sans Georgian","Noto Sans Armenian",system-ui,sans-serif';
+const RED='#ff3333',TAU=Math.PI*2;
+const stage=document.getElementById('stage'),cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const textC=document.createElement('canvas'),glowC=document.createElement('canvas');
+const tctx=textC.getContext('2d'),gctx=glowC.getContext('2d');
+let W,H,dpr,FONT,fs,pts,cum,total,contour,inner,T3,t0,raf,lastW=0,lastH=0;
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const heart=t=>[16*Math.sin(t)**3,13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t)];
+
+function at(d){
+  d=clamp(d,0,total);
+  let lo=0,hi=pts.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1;cum[m]<=d?lo=m:hi=m;}
+  const f=(d-cum[lo])/((cum[hi]-cum[lo])||1),a=pts[lo],b=pts[hi];
+  return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
+}
+
+function layout(){
+  dpr=Math.min(window.devicePixelRatio||1,2);
+  W=stage.clientWidth;H=stage.clientHeight;lastW=W;lastH=H;
+  if(W<50||H<50)return false; // not laid out yet: the resize observer restarts once it has a size
+  for(const c of [cv,textC,glowC]){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);}
+  const s=Math.min(W*.92/32,H*.88/28.9);
+  fs=clamp(s*.9,8,24);
+  FONT=`700 ${fs}px ${FAM}`;
+  for(const c of [ctx,tctx,gctx]){c.setTransform(dpr,0,0,dpr,0,0);c.textAlign='center';c.textBaseline='middle';c.font=FONT;}
+
+  // heart outline from the parametric heart curve (used only to place and order the words)
+  const N=900;pts=[];cum=[0];
+  for(let i=0;i<=N;i++){
+    const [x,y]=heart(i/N*TAU);
+    pts.push([W/2+x*s,H/2-(y+2.55)*s]);
+    if(i)cum.push(cum[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
+  }
+  total=cum[N];
+  const pool=PH.map(text=>({text,w:ctx.measureText(text).width}));
+  const cs=pts.filter((_,i)=>i%3===0);
+  const rowH=fs*1.2,top=H/2-14.45*s,bot=H/2+14.45*s;
+  const cross=y=>{const xs=[];for(let i=0;i<N;i++){const a=pts[i],b=pts[i+1];if((a[1]<=y)!==(b[1]<=y))xs.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]));}return xs.sort((p,q)=>p-q);};
+  const odd=(xs,x)=>{let n=0;for(const v of xs)if(v<x)n++;return n&1;};
+
+  // fill the heart with horizontal rows of words in mixed sizes, top to bottom
+  const words=[];let row=0;
+  for(let y=top+rowH*.6;y<bot-rowH*.35;y+=rowH,row++){
+    const xc=cross(y),xt=cross(y-rowH*.42),xb=cross(y+rowH*.42);
+    if(xc.length<2)continue;
+    const runs=[];let cur=null;
+    for(let x=xc[0];x<=xc[xc.length-1];x+=2){
+      if(odd(xc,x)&&odd(xt,x)&&odd(xb,x)){if(!cur)runs.push(cur=[x,x]);else cur[1]=x;}else cur=null;
+    }
+    let k=0;
+    for(const [a,b] of runs){
+      const rw=b-a;if(rw<fs*1.6)continue;
+      const g0=fs*.55,list=[];let used=0,last='';
+      for(;;){
+        const room=rw-used-(list.length?g0:0);
+        let p=null;
+        for(let n=0;n<14&&!p;n++){const c=pool[Math.random()*pool.length|0],m=.68+Math.random()*.6;if(c.w*m<=room&&c.text!==last)p={c,m};}
+        if(!p){for(const c of pool)if(c.w*.6<=room&&c.text!==last&&(!p||c.w>p.c.w))p={c};if(p)p.m=clamp(room/p.c.w,.6,1.1);}
+        if(!p)break;
+        const w=p.c.w*p.m;used+=w+(list.length?g0:0);list.push({text:p.c.text,m:p.m,w});last=p.c.text;
+      }
+      if(!list.length)continue;
+      const sw=list.reduce((u,p)=>u+p.w,0),cnt=list.length;
+      const gp=cnt>1?Math.min((rw-sw)/(cnt-1),fs*2.4):0;
+      let x=a+(rw-(sw+gp*(cnt-1)))/2;
+      for(const p of list){words.push({text:p.text,m:p.m,w:p.w,x:x+p.w/2,y:y+(Math.random()-.5)*fs*.18,row,k:k++});x+=p.w+gp;}
+    }
+  }
+
+  // words that touch the outline form the silhouette (stage 1); the rest fill the inside (stage 2)
+  contour=[];inner=[];
+  const rows=Math.max(row,1),rowDur=clamp(3.2/rows,.06,.14),T2=5.1;
+  for(const p of words){
+    let best=1e9,bi=0;
+    for(const [px,py] of [[p.x-p.w/2,p.y],[p.x+p.w/2,p.y],[p.x,p.y-rowH*.42],[p.x,p.y+rowH*.42]]){
+      for(let i=0;i<cs.length;i++){const dx=cs[i][0]-px,dy=cs[i][1]-py,q=dx*dx+dy*dy;if(q<best){best=q;bi=i;}}
+    }
+    if(Math.sqrt(best)<=fs*.9){p.d=cum[bi*3];p.t0=.4+p.d/total*4.2;contour.push(p);}
+    else{p.t0=T2+p.row*rowDur+p.k*.04;inner.push(p);}
+  }
+  T3=T2+rows*rowDur+1.5;
+
+  // pre-rendered final composition (crisp + glow) for the heartbeat stage
+  const paint=(c,glow)=>{
+    c.clearRect(0,0,W,H);c.font=FONT;c.fillStyle=RED;
+    if(glow){c.shadowColor='rgba(255,40,40,.95)';c.shadowBlur=12*dpr;}
+    for(const p of words){c.save();c.translate(p.x,p.y);c.scale(p.m,p.m);c.fillText(p.text,0,0);c.restore();}
+    c.shadowBlur=0;
+  };
+  paint(tctx,false);paint(gctx,true);
+  return true;
+}
+
+function put(text,x,y,m,k){
+  ctx.save();ctx.translate(x,y);ctx.scale(m,m);ctx.globalAlpha=k;
+  if(k<1){const g=Math.round(150-99*k);ctx.fillStyle=`rgb(255,${g},${g})`;ctx.shadowColor=RED;ctx.shadowBlur=10*dpr;}
+  else ctx.fillStyle=RED;
+  ctx.fillText(text,0,0);ctx.restore();
+}
+function build(t){
+  ctx.clearRect(0,0,W,H);ctx.font=FONT;
+  for(const p of contour){
+    const k=clamp((t-p.t0)/.6,0,1);if(!k)continue;
+    const e=1-(1-k)**3,a=at(p.d-(1-e)*fs*6),b=at(p.d); // slides along the heart outline into place
+    put(p.text,p.x+a[0]-b[0],p.y+a[1]-b[1],p.m,k);
+  }
+  for(const p of inner){
+    const k=clamp((t-p.t0)/.35,0,1);if(!k)continue;
+    put(p.text,p.x,p.y-(1-k)*fs*.6,p.m,k);
+  }
+}
+function beat(t){
+  const u=t-T3,ph=(u%1.25)/1.25,g=(c,w)=>Math.exp(-(((ph-c)/w)**2));
+  const b=Math.min(1,g(.1,.06)+.65*g(.32,.07)),sc=1+.045*b,ga=clamp(u/1.2,0,1)*(.4+.6*b);
+  ctx.clearRect(0,0,W,H);ctx.save();
+  ctx.translate(W/2,H/2);ctx.scale(sc,sc);ctx.translate(-W/2,-H/2);
+  ctx.globalAlpha=ga;ctx.drawImage(glowC,0,0,W,H);
+  ctx.globalAlpha=1;ctx.drawImage(textC,0,0,W,H);
+  ctx.restore();
+}
+function loop(now){
+  const t=(now-t0)/1000;
+  t<T3?build(t):beat(t);
+  raf=requestAnimationFrame(loop);
+}
+function start(){cancelAnimationFrame(raf);if(!layout())return;t0=performance.now();raf=requestAnimationFrame(loop);}
+
+// wait for the bold font (Latin, Cyrillic, Greek, Hebrew) so words are measured with the real glyphs; start anyway after 2.5 s
+Promise.race([document.fonts.load('700 16px "Open Sans"','Ich liebe dich Я тебя люблю Σ’ αγαπώ אהבה Ég Miłość Anh yêu em'),new Promise(r=>setTimeout(r,2500))]).catch(()=>{}).then(start);
+let rt;
+new ResizeObserver(()=>{clearTimeout(rt);rt=setTimeout(()=>{
+  const w=stage.clientWidth,h=stage.clientHeight;
+  if(Math.abs(w-lastW)>40||Math.abs(h-lastH)>lastH*.2)start();
+},250);}).observe(stage);
+addEventListener('pointerdown',start); // tap to replay
+})();
+</script>
+</body>
+</html>
